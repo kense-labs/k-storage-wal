@@ -1,8 +1,8 @@
 {
-  "scope": "单写入者的长度前缀与 CRC32 日志。回放到最后完整记录并报告损坏或截断偏移。未提供 fsync 持久化承诺。",
-  "domain": "两条记录的全部字节截断及正文逐位翻转。",
+  "scope": "单写入者的长度前缀与 CRC32 日志。回放到最后完整记录并报告损坏或截断偏移。未提供 fsync 持久化承诺。 增加独立 etcd 单成员引导 WAL 与 Raft 快照，不含数据库语义、在线追加和多成员。",
+  "domain": "两条记录的全部字节截断及正文逐位翻转。 保留 47 项。另测 7 端口、5 名称、4 token 的 140 种组合，按预计算 ID 和独立帧解析器核对结果与失败隔离。对 1–257 字节负载核对 CRC32C 链、长度及填充。文件发布另做端到端测试。",
   "mutant": [
-    "        if n > 1048576 || end > s.len || checksum(s[p + 8..end]) != read32(s, p + 4) { return p, false; }",
-    "        if n > 1048576 || end > s.len || checksum(s[p + 8..end]) == read32(s, p + 4) { return p, false; }"
+    "chain = castagnoli(chain, payload);",
+    "chain = castagnoli(0, payload);"
   ]
 }
