@@ -27,3 +27,7 @@ publish_single(root, db, name, port, token) 要求受信父目录、单写入者
 plan(peers, token, out) 接受 1–5 个 Peer，每个包含唯一名称和不同的回环端口，字符与长度限制同 voter。按无符号成员 ID 排序，拼接大端 ID 计算共同的集群标识。Group 的前 count 个 voters 与 ports 一一对应。调用方应将这些 voters 的 hex 与 member 依序交给 k-storage-bplus 的 prepare_group。
 
 bootstrap_group(peers, local_port, token, out, wal, snap) 按端口选择本机，按成员 ID 顺序生成配置变更和快照。初始任期为 1，提交索引为成员数，每份 HardState 的选票一致。失败保持输出。publish_group(root, db, peers, port, token) 为一个成员发布目录，要求输入数据库已为相同配置准备好。所有成员目录写完并检查后才能启动实例。目录间不提供整体原子性，不支持 learner、在线改组或跨主机地址。
+
+plan_https(peers, token, out) 接受 1–5 个 HttpsPeer，字段为唯一名称 name、无方括号的 IP 字面量 address 和端口 port（默认 2380）。IPv6 自动加方括号，保留输入拼写计算成员 ID。相同二进制地址和端口不能重复。拒绝未指定地址、组播、IPv4 映射地址、IPv4 首字节 ≥224、主机名和区域标识。token 可为空，非空时与名称一样限 1–63 个 ASCII 字母、数字、点、下划线和连字符。输出按成员 ID 排序。
+
+bootstrap_https(peers, local, token, out, wal, snap) 以名称 local 选择本机。publish_https(root, db, peers, local, token) 沿用 publish_group 的数据库前置条件与发布约束。HTTPS 仅决定地址与身份编码，证书和网络连接由运行时负责。

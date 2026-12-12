@@ -12,6 +12,7 @@ fn main() {
         law(i, i == 0 || i == 11 || i == 22, ok, if i < 11 { at == 0 && b.len == 0 } else if i == 22 { at == 22 && b[..] == "onetwo" } else { at == 11 && b[..] == "one" }); }
     bootstrap_cases();
     group_cases();
+    https_cases();
 }
 fn ref_crc(prior: u32, bytes: const u8[:]) -> u32 {
     var table: u32[256] = [0; 256];
@@ -106,5 +107,59 @@ fn group_cases() {
         var post = g.count == 99;
         if ok { post = g.count == n; for j in 1..n { post = post && g.voters[j - 1].node < g.voters[j].node && g.voters[j - 1].cluster == g.voters[j].cluster; } }
         law(index, n > 0 && n <= 5, ok, post); index += 1;
+    }
+}
+fn https_cases() {
+    let sequences = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let original = [storage_wal::HttpsPeer { "a", "127.0.0.1", 2380 }, storage_wal::HttpsPeer { "b", "::1", 2380 }, storage_wal::HttpsPeer { "c", "127.0.0.1", 34806 }];
+    let ids: u64[3] = [0x7491363104cad2a0, 0x0cb50928e4e77073, 0x6b83174270d556f5];
+    // etcdutl v3.7.4-k3s1, eight frames per voter, IEEE CRC-32.
+    let sums: u32[3] = [609827878, 1012380940, 492101220];
+    let lengths = [520, 520, 520];
+    var reference = str(""); var index = 739;
+    for seq in sequences { for node in 3 { for mask in 16 {
+        var peers = [original[seq[0]], original[seq[1]], original[seq[2]]];
+        if (mask & 1) != 0 { peers[1].name = peers[0].name; }
+        if (mask & 2) != 0 { peers[2].address = peers[1].address; peers[2].port = peers[1].port; }
+        let local = if (mask & 4) == 0 { original[node].name } else { "absent" };
+        let token = if (mask & 8) == 0 { "" } else { "/" };
+        var v = storage_wal::Voter { node: 42, .. }; var wal = str("prior"); var snap = str("original");
+        let ok = storage_wal::bootstrap_https(peers, local, token, v, wal, snap);
+        var post = v.node == 42 && wal[..] == "prior" && snap[..] == "original";
+        if mask == 0 && ok {
+            if reference.len == 0 { reference.append(snap); }
+            post = v.node == ids[node] && v.cluster == 0x41da508480c41682 && wal.len == lengths[node] && storage_wal::checksum(wal) == sums[node] && snap[..] == reference[..];
+            var pos = 0; var h: u32 = 0;
+            for k in [4, 1, 5, 2, 2, 2, 3, 5] { post = post && check_frame(wal, pos, k, h); }
+            post = post && pos == wal.len;
+        }
+        law(index, mask == 0, ok, post); index += 1;
+    } } }
+    let addresses = ["127.0.0.1", "::1", "10.42.0.1", "2001:db8::1", "abcd:abcd:abcd:abcd:abcd:abcd:abcd:abcd"];
+    let urls = ["https://127.0.0.1:65535", "https://[::1]:65535", "https://10.42.0.1:65535", "https://[2001:db8::1]:65535", "https://[abcd:abcd:abcd:abcd:abcd:abcd:abcd:abcd]:65535"];
+    let tokens = ["", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"];
+    let members:  u64[10] = [0x478e7ba3b19564cf, 0xe242f866d339db22, 0xf3d1b232fa3fc81f, 0x3ef59ca4bb2102e7, 0x7f30f32d01cf79b3, 0x71d8865a0b02db86, 0x85e370303bfca622, 0xe82246e3fe3377e0, 0x298bbe4557932bd5, 0xc6b436c77776dee0];
+    let clusters: u64[10] = [0xf756153b700db0b6, 0x0db42636a965f66f, 0xfe43e0fbb669f184, 0x0e866dd4adfd8976, 0xe0bf9dbdf7d9ae3f, 0xc8458e46e5143c79, 0x3e5fa9e73de60af5, 0xba23102b3bbaf00b, 0x63d12c5f3838a546, 0x3baad0d6d64e2d74];
+    for t in 2 { for i in 5 {
+        var g = storage_wal::Group { .. }; let j = t * 5 + i;
+        let ok = storage_wal::plan_https([storage_wal::HttpsPeer { "server-a", addresses[i], 65535 }], tokens[t], g);
+        let v = g.voters[0];
+        law(index, true, ok, g.count == 1 && v.url[..] == urls[i] && v.node == members[j] && v.cluster == clusters[j]); index += 1;
+    } }
+    for ip in ["", "localhost", "0.0.0.0", "::", "ff02::1", "224.1.2.3", "[::1]", "fe80::1%en0", "::ffff:7f00:1", "127.0.0.256", "1::2::3"] {
+        var g = storage_wal::Group { count: 99, .. };
+        let ok = storage_wal::plan_https([storage_wal::HttpsPeer { "a", ip, 2380 }], "", g);
+        law(index, false, ok, g.count == 99); index += 1;
+    }
+    for i in 5 {
+        var peers = [original[0], original[1]];
+        if i == 0 { peers[0].address = "0:0:0:0:0:0:0:1"; }
+        if i == 1 { peers[0].port = 0; }
+        if i == 2 { peers[0].port = 65536; }
+        if i == 3 { peers[0].name = ""; }
+        if i == 4 { peers[0].name = "a/b"; }
+        var g = storage_wal::Group { count: 99, .. };
+        let ok = storage_wal::plan_https(peers, "", g);
+        law(index, false, ok, g.count == 99); index += 1;
     }
 }
