@@ -1,0 +1,8 @@
+{
+  "scope": "单写入者的长度前缀与 CRC32 日志。回放到最后完整记录并报告损坏或截断偏移。未提供 fsync 持久化承诺。",
+  "domain": "两条记录的全部字节截断及正文逐位翻转。",
+  "mutant": [
+    "        if n > 1048576 || end > s.len || checksum(s[p + 8..end]) != read32(s, p + 4) { return p, false; }",
+    "        if n > 1048576 || end > s.len || checksum(s[p + 8..end]) == read32(s, p + 4) { return p, false; }"
+  ]
+}
