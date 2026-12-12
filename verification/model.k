@@ -11,6 +11,7 @@ fn main() {
         var b: u8[>..] = []; let at, ok = storage_wal::replay(data[..n], b);
         law(i, i == 0 || i == 11 || i == 22, ok, if i < 11 { at == 0 && b.len == 0 } else if i == 22 { at == 22 && b[..] == "onetwo" } else { at == 11 && b[..] == "one" }); }
     bootstrap_cases();
+    group_cases();
 }
 fn ref_crc(prior: u32, bytes: const u8[:]) -> u32 {
     var table: u32[256] = [0; 256];
@@ -72,5 +73,38 @@ fn bootstrap_cases() {
         var prior: u32 = 123; var pos = 0;
         let ok = check_frame(w, pos, 2, prior);
         law(index, true, ok, pos == w.len && h == ref_crc(123, bytes)); index += 1;
+    }
+}
+fn group_cases() {
+    let sequences = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+    let original = [storage_wal::Peer { "a", 34802 }, storage_wal::Peer { "b", 34804 }, storage_wal::Peer { "c", 34806 }];
+    let ids: u64[3] = [0x85ac4a267b4e3ace, 0xfb85e5a35478506d, 0xb343bea34516dfd4];
+    // IEEE CRC-32 of the active prefixes of the three etcdutl v3.7.4-k3s1 WAL files.
+    let sums: u32[3] = [1277323072, 2690605806, 2410261140];
+    var reference = str(""); var index = 444;
+    for seq in sequences { for node in 3 { for mask in 16 {
+        var peers = [original[seq[0]], original[seq[1]], original[seq[2]]];
+        if (mask & 1) != 0 { peers[1].name = peers[0].name; }
+        if (mask & 2) != 0 { peers[2].port = peers[1].port; }
+        let port = if (mask & 4) == 0 { original[node].port } else { 34808 };
+        let token = if (mask & 8) == 0 { "etcd-cluster" } else { "" };
+        var v = storage_wal::Voter { node: 42, .. }; var wal = str("prior"); var snap = str("original");
+        let ok = storage_wal::bootstrap_group(peers, port, token, v, wal, snap);
+        var post = v.node == 42 && wal[..] == "prior" && snap[..] == "original";
+        if mask == 0 && ok {
+            if reference.len == 0 { reference.append(snap); }
+            post = v.node == ids[node] && v.cluster == 0xaf32f1a8b7634230 && wal.len == 544 && storage_wal::checksum(wal) == sums[node] && snap[..] == reference[..];
+            var pos = 0; var h: u32 = 0;
+            for k in [4, 1, 5, 2, 2, 2, 3, 5] { post = post && check_frame(wal, pos, k, h); }
+            post = post && pos == wal.len;
+        }
+        law(index, mask == 0, ok, post); index += 1;
+    } } }
+    let more = [original[0], original[1], original[2], storage_wal::Peer { "d", 34808 }, storage_wal::Peer { "e", 34810 }, storage_wal::Peer { "f", 34812 }];
+    for n in 7 {
+        var g = storage_wal::Group { count: 99, .. }; let ok = storage_wal::plan(more[..n], "etcd-cluster", g);
+        var post = g.count == 99;
+        if ok { post = g.count == n; for j in 1..n { post = post && g.voters[j - 1].node < g.voters[j].node && g.voters[j - 1].cluster == g.voters[j].cluster; } }
+        law(index, n > 0 && n <= 5, ok, post); index += 1;
     }
 }

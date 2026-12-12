@@ -21,3 +21,9 @@ voter(name, port, token, out) 从 HTTP 回环 peer 地址和集群 token 计算�
 bootstrap(name, port, token, out, wal, snap) 返回同一身份、六帧 WAL 的有效前缀和带 CRC32C 的 Raft 快照。失败返回 false 并保持输出。固定索引、任期和投票成员数为 1。
 
 publish_single(root, db, name, port, token) 要求受信父目录、单写入者及尚不存在的目标。db 必须是调用方已校验并为同一成员重置一致性索引和任期的无尾部数据库，建议先用 k-storage-bplus 的 prepare_single。此接口只检查长度和对齐，不验证数据库语义。在同卷临时目录生成数据库、快照和补零至 64000000 字节的 WAL，再重命名发布。若被中断可能遗留临时目录。未提供 fsync、并发排他、恶意路径防护或多成员恢复。
+
+## 迁移到新投票组
+
+plan(peers, token, out) 接受 1–5 个 Peer，每个包含唯一名称和不同的回环端口，字符与长度限制同 voter。按无符号成员 ID 排序，拼接大端 ID 计算共同的集群标识。Group 的前 count 个 voters 与 ports 一一对应。调用方应将这些 voters 的 hex 与 member 依序交给 k-storage-bplus 的 prepare_group。
+
+bootstrap_group(peers, local_port, token, out, wal, snap) 按端口选择本机，按成员 ID 顺序生成配置变更和快照。初始任期为 1，提交索引为成员数，每份 HardState 的选票一致。失败保持输出。publish_group(root, db, peers, port, token) 为一个成员发布目录，要求输入数据库已为相同配置准备好。所有成员目录写完并检查后才能启动实例。目录间不提供整体原子性，不支持 learner、在线改组或跨主机地址。

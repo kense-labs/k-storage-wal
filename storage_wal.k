@@ -31,7 +31,7 @@ fn replay(s: const u8[:], out: u8[>..]&) -> i64, bool {
     return p, true;
 }
 
-// Single-voter bootstrap for isolated etcd restores.
+// Raft bootstrap for isolated etcd restores.
 struct Voter { node: u64 = 0, cluster: u64 = 0, hex: u8[..16] = "", member: u8[..256] = "" }
 fn rol(v: u32, n: i64) -> u32 { return (v << n) | (v >> (32 - n)); }
 // etcd's ID convention takes the first eight bytes of SHA-1. One chunk only.
@@ -93,45 +93,90 @@ fn frame(dst: u8[>..]&, chain: u32&, kind: u8, payload: const u8[:]) {
 fn tree(path: const u8[:], idx: i64, value: const u8[:], children: const u8[:]) -> u8[>..] {
     return str("{\"Path\":\"", path, "\",\"CreatedIndex\":", idx, ",\"ModifiedIndex\":", idx, ",\"ExpireTime\":\"0001-01-01T00:00:00Z\",\"Value\":\"", value, "\",\"Children\":", children, "}");
 }
-fn membership(v: const Voter&, port: i64) -> u8[>..] {
-    let base = str("/0/members/", v.hex);
-    let path = str(base, "/raftAttributes");
-    let attr = str("{\\\"peerURLs\\\":[\\\"http://127.0.0.1:", port, "\\\"]}");
-    let leaf = tree(path, 1, attr, "null");
-    let member = tree(base, 1, "", str("{\"raftAttributes\":", leaf, "}"));
-    let members = tree("/0/members", 1, "", str("{\"", v.hex, "\":", member, "}"));
+struct Peer { name: const u8[:], port: i64 }
+struct Group { count: i64 = 0, voters: Voter[5] = [default<Voter>(); 5], ports: i64[5] = [0; 5] }
+fn plan(peers: const Peer[:], token: const u8[:], out: Group&) -> bool {
+    if peers.len < 1 || peers.len > 5 { return false; }
+    var g = Group { count: peers.len, .. };
+    for i in peers.len {
+        let p = peers[i]; var v = Voter { .. };
+        if !voter(p.name, p.port, token, v) { return false; }
+        for j in i { if peers[j].name == p.name || g.voters[j].node == v.node { return false; } }
+        var at = i;
+        while at > 0 && g.voters[at - 1].node > v.node {
+            g.voters[at] = g.voters[at - 1]; g.ports[at] = g.ports[at - 1]; at -= 1;
+        }
+        g.voters[at] = v; g.ports[at] = p.port;
+    }
+    var ids = str("");
+    for i in g.count { for j in 8 { ids.push((g.voters[i].node >> (56 - 8 * j)) as! u8); } }
+    let cluster = id_prefix(ids); if cluster == 0 { return false; }
+    for i in g.count { g.voters[i].cluster = cluster; }
+    out = g; return true;
+}
+fn group_tree(g: const Group&) -> u8[>..] {
+    var children = str("{"); var events = str("");
+    if g.count < 1 || g.count > 5 { return str(""); }
+    for i in g.count {
+        let v = g.voters[i]; let base = str("/0/members/", v.hex); let path = str(base, "/raftAttributes");
+        let attr = str("{\\\"peerURLs\\\":[\\\"http://127.0.0.1:", g.ports[i], "\\\"]}");
+        let leaf = tree(path, i + 1, attr, "null");
+        let member = tree(base, i + 1, "", str("{\"raftAttributes\":", leaf, "}"));
+        if i > 0 { children.push(44); events.push(44); }
+        children.append(str("\"", v.hex, "\":", member));
+        events.append(str("{\"action\":\"create\",\"node\":{\"key\":\"", path, "\",\"value\":\"", attr, "\",\"modifiedIndex\":", i + 1, ",\"createdIndex\":", i + 1, "}}"));
+    }
+    children.push(125);
+    let members = tree("/0/members", 1, "", children);
     let zero = tree("/0", 0, "", str("{\"members\":", members, "}"));
     let root = tree("/", 0, "", str("{\"0\":", zero, ",\"1\":", tree("/1", 0, "", "{}"), "}"));
-    var doc = str("{\"Root\":", root, ",\"WatcherHub\":{\"EventHistory\":{\"Queue\":{\"Events\":[{\"action\":\"create\",\"node\":{\"key\":\"", path, "\",\"value\":\"", attr, "\",\"modifiedIndex\":1,\"createdIndex\":1}}");
-    for i in 999 { doc.append(",null"); }
-    doc.append("],\"Size\":1,\"Front\":0,\"Back\":1,\"Capacity\":1000},\"StartIndex\":1,\"LastIndex\":1}},\"CurrentIndex\":1,\"Stats\":{\"getsSuccess\":0,\"getsFail\":1,\"setsSuccess\":0,\"setsFail\":0,\"deleteSuccess\":0,\"deleteFail\":0,\"updateSuccess\":0,\"updateFail\":0,\"createSuccess\":1,\"createFail\":0,\"compareAndSwapSuccess\":0,\"compareAndSwapFail\":0,\"compareAndDeleteSuccess\":0,\"compareAndDeleteFail\":0,\"expireCount\":0,\"watchers\":0},\"CurrentVersion\":2}");
+    var doc = str("{\"Root\":", root, ",\"WatcherHub\":{\"EventHistory\":{\"Queue\":{\"Events\":[", events);
+    for i in g.count..1000 { doc.append(",null"); }
+    doc.append(str("],\"Size\":", g.count, ",\"Front\":0,\"Back\":", g.count, ",\"Capacity\":1000},\"StartIndex\":1,\"LastIndex\":", g.count, "}},\"CurrentIndex\":", g.count, ",\"Stats\":{\"getsSuccess\":0,\"getsFail\":1,\"setsSuccess\":0,\"setsFail\":0,\"deleteSuccess\":0,\"deleteFail\":0,\"updateSuccess\":0,\"updateFail\":0,\"createSuccess\":", g.count, ",\"createFail\":0,\"compareAndSwapSuccess\":0,\"compareAndSwapFail\":0,\"compareAndDeleteSuccess\":0,\"compareAndDeleteFail\":0,\"expireCount\":0,\"watchers\":0},\"CurrentVersion\":2}"));
     return doc;
 }
-fn bootstrap(name: const u8[:], port: i64, token: const u8[:], out: Voter&, wal: u8[>..]&, snap: u8[>..]&) -> bool {
-    var v = Voter { .. }; if !voter(name, port, token, v) { return false; }
+fn membership(v: const Voter&, port: i64) -> u8[>..] {
+    var g = Group { count: 1, .. }; g.voters[0] = v; g.ports[0] = port; return group_tree(g);
+}
+fn bootstrap_group(peers: const Peer[:], local_port: i64, token: const u8[:], out: Voter&, wal: u8[>..]&, snap: u8[>..]&) -> bool {
+    var g = Group { .. }; if !plan(peers, token, g) { return false; }
+    var v = Voter { .. };
+    for i in g.count { if g.ports[i] == local_port { v = g.voters[i]; } }
+    if v.node == 0 { return false; }
     var chain: u32 = 0; var buf = str(""); frame(buf, chain, 4, "");
     var meta = str("\x08"); number(meta, v.node); meta.push(16); number(meta, v.cluster); frame(buf, chain, 1, meta);
     frame(buf, chain, 5, "\x08\0\x10\0");
-    var cc = str("\x10\0\x18"); number(cc, v.node); field(cc, 34, v.member);
-    var entry = str("\x08\x01\x10\x01\x18\x01"); field(entry, 34, cc); frame(buf, chain, 2, entry);
-    var hs = str("\x08\x01\x10"); number(hs, v.node); hs.append("\x18\x01"); frame(buf, chain, 3, hs);
-    var conf = str("\x08"); number(conf, v.node);
-    var mark = str("\x08\x01\x10\x01"); field(mark, 26, conf); frame(buf, chain, 5, mark);
-    var sm = str(""); field(sm, 10, conf); sm.append("\x10\x01\x18\x01");
-    var raft = str(""); field(raft, 10, membership(v, port)); field(raft, 18, sm);
+    var conf = str("");
+    for i in g.count {
+        let peer = g.voters[i];
+        var cc = str("\x10\0\x18"); number(cc, peer.node); field(cc, 34, peer.member);
+        var entry = str("\x08\x01\x10\x01\x18"); number(entry, (i + 1) as u64); field(entry, 34, cc); frame(buf, chain, 2, entry);
+        conf.push(8); number(conf, peer.node);
+    }
+    let n = g.count as u64;
+    var hs = str("\x08\x01\x10"); number(hs, g.voters[0].node); hs.push(24); number(hs, n); frame(buf, chain, 3, hs);
+    var mark = str("\x08"); number(mark, n); mark.append("\x10\x01"); field(mark, 26, conf); frame(buf, chain, 5, mark);
+    var sm = str(""); field(sm, 10, conf); sm.push(16); number(sm, n); sm.append("\x18\x01");
+    var raft = str(""); field(raft, 10, group_tree(g)); field(raft, 18, sm);
     var envelope = str("\x08"); number(envelope, castagnoli(0, raft)); field(envelope, 18, raft);
     wal.clear(); wal.append(buf); snap.clear(); snap.append(envelope); out = v; return true;
 }
-// Exclusive writer in a trusted parent. Stage the whole tree on the same volume.
+fn bootstrap(name: const u8[:], port: i64, token: const u8[:], out: Voter&, wal: u8[>..]&, snap: u8[>..]&) -> bool {
+    return bootstrap_group([Peer { name, port }], port, token, out, wal, snap);
+}
 fn publish_single(root: const u8[:], db: const u8[:], name: const u8[:], port: i64, token: const u8[:]) -> bool {
+    return publish_group(root, db, [Peer { name, port }], port, token);
+}
+// Exclusive writer in a trusted parent. Stage the whole tree on the same volume.
+fn publish_group(root: const u8[:], db: const u8[:], peers: const Peer[:], port: i64, token: const u8[:]) -> bool {
     if root.len == 0 || root[root.len - 1] == 47 || contains(root, 0) || file_exists(root) || is_dir(root) { return false; }
     if db.len < 4096 || db.len > 67108864 || db.len % 1024 != 0 { return false; }
     var v = Voter { .. }; var wal = str(""); var snap = str("");
-    if !bootstrap(name, port, token, v, wal, snap) { return false; }
+    if !bootstrap_group(peers, port, token, v, wal, snap) { return false; }
     let stage = str(root, ".building-", random_seed());
     if file_exists(stage) || is_dir(stage) || !make_dir(stage) { return false; }
     let member = str(stage, "/member"); let logs = str(member, "/wal"); let snaps = str(member, "/snap");
-    let dbfile = str(snaps, "/db"); let log = str(logs, "/0000000000000000-0000000000000000.wal"); let shot = str(snaps, "/0000000000000001-0000000000000001.snap");
+    let dbfile = str(snaps, "/db"); let log = str(logs, "/0000000000000000-0000000000000000.wal"); let shot = str(snaps, "/0000000000000001-000000000000000", peers.len, ".snap");
     var done = false;
     defer {
         if !done {
