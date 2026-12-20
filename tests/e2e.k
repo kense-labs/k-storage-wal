@@ -40,4 +40,17 @@ fn check_https() {
     var back = str(""); assert(read_file(f, back) && back.len == 4096 && back[3] == 3);
     var bytes = str(""); assert(read_file(w, bytes) && bytes.len == 64000000 && bytes[8] == 8 && bytes[9] == 4 && bytes[63999999] == 0);
     var shot = str(""); assert(read_file(s, shot) && shot.len > 0);
+    let peers2 = [storage_wal::HttpsPeer { "server-b", "127.0.0.1", 2380 }, storage_wal::HttpsPeer { "server-a", "127.0.0.2", 2380 }];
+    let peers3 = [storage_wal::HttpsPeer { "server-a", "127.0.0.2", 2380 }, storage_wal::HttpsPeer { "server-b", "127.0.0.1", 2380 }];
+    var g_out = storage_wal::Group { .. };
+    assert(storage_wal::plan_https(peers2, "", g_out) && storage_wal::plan_https(peers3, "", g_out));
+    // Trigger defer cleanup in publish_files when stage succeeds but inner path exceeds PATH_MAX
+    var deep = str("wdeep-", random_seed()); assert(make_dir(deep));
+    var seg = str("/"); for j in 75 { seg.push(97); }
+    var made = 0;
+    for i in 12 { deep.append(seg); if !make_dir(deep) { deep.resize(deep.len - 76); break; } made += 1; }
+    var leaf = str("/p"); for j in 24 { leaf.push(98); }
+    assert(!storage_wal::publish_single(str(deep, leaf), db, "test", 34792, "etcd-cluster"));
+    for i in made { let _ = delete_dir(deep); deep.resize(deep.len - 76); }
+    let _ = delete_dir(deep);
 }
