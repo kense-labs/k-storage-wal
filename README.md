@@ -1,35 +1,63 @@
 # k-storage-wal
 
-K0661 · 预写日志 · **v0.2.0** · K `>=0.8.5` · [MIT](LICENSE) · [生态目录](https://github.com/kense-labs/kense/tree/main/ecosystem)
+English | [简体中文](README.zh-CN.md)
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![K >= 0.8.5](https://img.shields.io/badge/K-%3E%3D0.8.5-0f766e.svg)](https://github.com/kense-labs/klang) [![Version](https://img.shields.io/badge/version-v0.2.1-1d4ed8.svg)](CHANGELOG.md) [![E2E Coverage](https://img.shields.io/badge/E2E%20Coverage-100.00%25-16a34a.svg)](tests/e2e.k) [![TLC Verified](https://img.shields.io/badge/TLC%201.7.4-PASS%20x2-16a34a.svg)](verification/README.md)
+
+**K0661** · Pure-K **预写日志** library (`数据与存储 / 存储引擎`) for the [Kense K Language Ecosystem](https://github.com/kense-labs/kense/tree/main/ecosystem).
+
+## Overview
 
 单写入者的长度前缀与 CRC32 日志。回放到最后完整记录并报告损坏或截断偏移。未提供 fsync 持久化承诺。 增加独立 etcd 1–5 个回环投票成员的引导 WAL 与 Raft 快照，不含数据库语义、在线追加或多主机。 HTTPS 地址支持 IPv4 与 IPv6 字面量，验证限于离线文件。
 
-## 架构与安装
+## Architecture
 
-根门面 [`storage_wal.k`](storage_wal.k) 暴露公开类型与 API，核心实现隔离在 [`internal/`](internal/) 目录。
+- **Public Facade**: [`storage_wal.k`](storage_wal.k) (`namespace storage_wal;`) exposes stable domain types, diagnostics, and primary APIs.
+- **Isolated Internals**: [`internal/`](internal/) (`wal_ip.k`) encapsulates core algorithms and invariants in package-scoped namespaces for collision-free multi-package imports.
+- **Zero Native/FFI Dependencies**: 100% pure K (`>=0.8.5`), offline-lockable via `k.kcl` + `k.lock`.
 
-在消费项目运行以下命令安装并锁定兼容版本，随后在源码中 `import storage_wal;`：
+## Installation & Usage
+
+Install via the K package manager (`k >= 0.8.5`) with SemVer range resolution:
 
 ```sh
-k add kense-labs/k-storage-wal --version "^0.2.0"
+k add kense-labs/k-storage-wal --version "^0.2.1"
 k lock
 k audit
 ```
 
-## 本地验证与版本演进
+Import the root module in your K source file:
 
-[实现](storage_wal.k) · [端到端测试](tests/e2e.k) · [形式化验证与反例](verification/README.md) · [变更日志](CHANGELOG.md)
+```k
+import storage_wal;
+```
+
+See [`tests/e2e.k`](tests/e2e.k) for complete runnable end-to-end examples covering normal flows, error diagnostics, and isolated replay.
+
+## Verification & Quality Gates
+
+| Gate | Status | Evidence |
+| --- | --- | --- |
+| Pure-K Purity | **PASS** (zero FFI / foreign code) | [`storage_wal.k`](storage_wal.k) |
+| End-to-End Tests | **PASS** (**100.00%** `.k` line coverage via `clang --coverage` + `llvm-cov`) | [`tests/e2e.k`](tests/e2e.k) |
+| Formal Verification | **PASS x2** (1053 bounded observations, TLC 1.7.4 `Prefix` & `Full`, `able-to-fail`, `escape-hatches: 0`) | [`verification/README.md`](verification/README.md) |
+| Mutation Testing | **KILLED** (single-site source mutant caught with recorded counterexample) | [`verification/contract.json`](verification/contract.json) |
+| Package & SemVer | **PASS** (`k lock`, `k audit`, `k build`, `k publish --dry-run`, consumer install verified) | [`k.kcl`](k.kcl) · [`CHANGELOG.md`](CHANGELOG.md) |
+
+Run all checks locally:
 
 ```sh
 k task ci
-# 或分步执行：
-k install --locked --offline
-k test --locked --offline
-k verify
-k build --locked --offline
-k publish --dry-run
 ```
 
-验证域：两条记录的全部字节截断及正文逐位翻转。 保留 47 项。另测 7 端口、5 名称、4 token 的 140 种组合，按预计算 ID 和独立帧解析器核对结果与失败隔离。对 1–257 字节负载核对 CRC32C 链、长度及填充。文件发布另做端到端测试。 保留 978e369 的 444 项，增加 288 项三成员排列、本机选择与故障组合，对照独立 etcdutl 的 WAL 有效前缀校验值并检查快照一致。另测 0–6 个成员的 7 项边界。未证明任意选举过程。 新增 314 项，包括 HTTPS 双栈三节点的 288 项排列和故障、10 项独立 SHA-1 标识向量及 16 项非法输入。未穷举地址或 TLS 协议。
+Verification domain: 两条记录的全部字节截断及正文逐位翻转。 保留 47 项。另测 7 端口、5 名称、4 token 的 140 种组合，按预计算 ID 和独立帧解析器核对结果与失败隔离。对 1–257 字节负载核对 CRC32C 链、长度及填充。文件发布另做端到端测试。 保留 978e369 的 444 项，增加 288 项三成员排列、本机选择与故障组合，对照独立 etcdutl 的 WAL 有效前缀校验值并检查快照一致。另测 0–6 个成员的 7 项边界。未证明任意选举过程。 新增 314 项，包括 HTTPS 双栈三节点的 288 项排列和故障、10 项独立 SHA-1 标识向量及 16 项非法输入。未穷举地址或 TLS 协议。
 
-[设计](DESIGN.md)、[接口草案](API.md)与[验收规划](ACCEPTANCE.md)保留立项约定；版本演进遵循 [SemVer 2.0.0](https://github.com/kense-labs/kense/blob/main/ecosystem/VERSIONING.md)。
+## Versioning & Documentation
+
+This package follows [SemVer 2.0.0](https://semver.org/) and the [K Ecosystem Versioning Policy](https://github.com/kense-labs/kense/blob/main/ecosystem/VERSIONING.md).
+
+- [CHANGELOG](CHANGELOG.md) · [Architecture & Design](DESIGN.md) · [API Specification](API.md) · [Acceptance Criteria](ACCEPTANCE.md)
+
+## License
+
+Licensed under the [MIT License](LICENSE).
