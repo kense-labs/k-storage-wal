@@ -9,6 +9,9 @@ fn main() {
     var b: u8[>..] = []; assert(read_file(path, b) && delete_file(path)); var out: u8[>..] = [];
     let n, ok = storage_wal::replay(b, out); assert(ok && n == 22 && out[..] == "onetwo");
     var partial: u8[>..] = []; let at, good = storage_wal::replay(b[..21], partial); assert(!good && at == 11 && partial[..] == "one");
+    var w16:     u8[>..] = []; var r16: u8[>..] = [];
+    assert(storage_wal::encode("0123456789abcdef!", w16));
+    let n16, ok16 = storage_wal::replay(w16, r16); assert(ok16 && n16 == 25 && r16[..] == "0123456789abcdef!");
     check_bootstrap();
     check_https();
     print("E2E OK");
